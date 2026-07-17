@@ -12,16 +12,16 @@ venv/
 .vscode/
 
 # Jupyter
-.ipynb_checkpoints/
+
 
 # Variables d'environnement
 .env
 
 # Modèles de Deep Learning
-*.keras
+best_model_classification.keras
 *.h5
 
-
+main (1) copy.ipynb
 
 # Logs
 *.log
