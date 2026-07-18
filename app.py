@@ -2,14 +2,14 @@ import streamlit as st
 from PIL import Image
 import pandas as pd
 
-from predict_pyspark import predict_multiple_images
+from utils import predict_multiple_images
 
 st.set_page_config(page_title="Classification Meteo", page_icon="🌦️", layout="centered")
 
-st.title("🌦️ Classification d'images meteorologiques")
+st.title("Classification d'images meteorologiques")
 st.write("Uploade une image et le modele predit la condition meteo.")
 
-# --- Clé dynamique pour pouvoir reset le uploader ---
+# dynamique pour pouvoir reset le uploader 
 if "uploader_key" not in st.session_state:
     st.session_state.uploader_key = 0
 
@@ -17,7 +17,7 @@ uploaded_files = st.file_uploader(
     "Choisis une image ou plusieurs images",
     type=["jpg", "jpeg", "png"],
     accept_multiple_files=True,
-    key=f"uploader_{st.session_state.uploader_key}",  # <-- clé dynamique
+    key=f"uploader_{st.session_state.uploader_key}",  # clé dynamique
 )
 
 if uploaded_files:
@@ -29,7 +29,7 @@ if uploaded_files:
 
     with col_clear:
         if st.button("Vider les images"):
-            st.session_state.uploader_key += 1  # change la clé -> reset le widget
+            st.session_state.uploader_key += 1  # si on change la clé -> reset le widget
             st.rerun()
 
     if launch:
