@@ -9,7 +9,7 @@ st.set_page_config(page_title="Classification Meteo", page_icon="🌦️", layou
 st.title("Classification d'images meteorologiques")
 st.write("Uploade une image et le modele predit la condition meteo.")
 
-# dynamique pour pouvoir reset le uploader 
+# dynamique pour pouvoir reset le uploader
 if "uploader_key" not in st.session_state:
     st.session_state.uploader_key = 0
 
@@ -38,7 +38,8 @@ if uploaded_files:
         with st.spinner("Traitement Spark en cours..."):
             results = predict_multiple_images(images_bytes)
 
-        for file, result in zip(uploaded_files, results):
+        for result in results:
+            file = uploaded_files[result["image_id"]]
             image = Image.open(file)
             st.divider()
             col1, col2 = st.columns([1, 2])

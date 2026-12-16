@@ -3,6 +3,7 @@ import os
 import io
 import numpy as np
 from PIL import Image, ImageFile
+from pathlib import Path
 
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import udf
@@ -21,8 +22,15 @@ os.environ["PATH"] = os.environ["HADOOP_HOME"] + r"\bin;" + os.environ["PATH"]
 
 
 IMG_SIZE = 128
-MODEL_PATH = "E:/IABD/PySpark/projet/models/best_weather_cnn.keras"
-LABEL_MAPPING_PATH = "file:/e:/IABD/PySpark/projet/output/label_mapping.parquet"
+PROJECT_DIR = Path(__file__).resolve().parent
+
+MODEL_PATH = str(
+    PROJECT_DIR / "models" / "best_weather_cnn.keras"
+)
+
+LABEL_MAPPING_PATH = str(
+    PROJECT_DIR / "output" / "label_mapping.parquet"
+)
 
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 
