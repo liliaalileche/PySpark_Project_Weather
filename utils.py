@@ -4,20 +4,41 @@ import io
 import numpy as np
 from PIL import Image, ImageFile
 from pathlib import Path
+import sys
 
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import udf
 from pyspark.sql.types import StructType, StructField, IntegerType, BinaryType
 
+from azure.identity import DefaultAzureCredential
+from azure.storage.blob import BlobServiceClient
 
 
-# Configuration environnement 
 
-os.environ["JAVA_HOME"] = r"C:\Program Files\Java\jdk-17"
-os.environ["PATH"] = os.environ["JAVA_HOME"] + r"\bin;" + os.environ["PATH"]
-os.environ["PYSPARK_PYTHON"] = r"E:\IABD\PySpark\core-env\Scripts\python.exe"
-os.environ["HADOOP_HOME"] = r"C:\hadoop"
-os.environ["PATH"] = os.environ["HADOOP_HOME"] + r"\bin;" + os.environ["PATH"]
+
+# Configuration de l'environnement
+if os.name == "nt":
+    # Configuration Windows
+    os.environ["JAVA_HOME"] = r"C:\Program Files\Java\jdk-17"
+    os.environ["PATH"] = (
+        os.environ["JAVA_HOME"] + r"\bin;" + os.environ["PATH"]
+    )
+
+    os.environ["PYSPARK_PYTHON"] = (
+        r"E:\IABD\PySpark\core-env\Scripts\python.exe"
+    )
+
+    os.environ["HADOOP_HOME"] = r"C:\hadoop"
+    os.environ["PATH"] = (
+        os.environ["HADOOP_HOME"] + r"\bin;" + os.environ["PATH"]
+    )
+
+else:
+    # Configuration Linux (Docker / Azure)
+    # JAVA_HOME sera fourni par l'environnement Linux.
+    os.environ["PYSPARK_PYTHON"] = sys.executable
+    os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
+
 
 
 
@@ -31,6 +52,17 @@ MODEL_PATH = str(
 LABEL_MAPPING_PATH = str(
     PROJECT_DIR / "output" / "label_mapping.parquet"
 )
+
+# Configuration Azure Blob Storage
+AZURE_STORAGE_ACCOUNT = "weatherdatavo69rbbr"
+AZURE_CONTAINER = "processed"
+
+AZURE_MODEL_BLOB = "models/best_weather_cnn.keras"
+AZURE_MAPPING_PREFIX = "label_mapping/"
+
+AZURE_MODEL_LOCAL = Path(MODEL_PATH)
+AZURE_MAPPING_LOCAL = Path(LABEL_MAPPING_PATH)
+
 
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 
@@ -76,10 +108,92 @@ def preprocess_image_udf(content):
     except Exception:
         return None
 
+def download_artifacts_from_azure():
+    """
+    Télécharge le modèle CNN et le mapping depuis Azure
+    uniquement s'ils ne sont pas déjà disponibles localement.
+    """
+
+    model_exists = AZURE_MODEL_LOCAL.exists()
+
+    mapping_exists = (
+        AZURE_MAPPING_LOCAL.exists()
+        and any(AZURE_MAPPING_LOCAL.glob("part-*.parquet"))
+    )
+
+    if model_exists and mapping_exists:
+        print("Modèle et mapping déjà présents localement.")
+        return
+
+    account_url = (
+        f"https://{AZURE_STORAGE_ACCOUNT}.blob.core.windows.net"
+    )
+
+    with DefaultAzureCredential() as credential:
+        blob_service = BlobServiceClient(
+            account_url=account_url,
+            credential=credential
+        )
+
+        container_client = blob_service.get_container_client(
+            AZURE_CONTAINER
+        )
+
+        # Télécharger le modèle si nécessaire
+        if not model_exists:
+            AZURE_MODEL_LOCAL.parent.mkdir(
+                parents=True, exist_ok=True
+            )
+
+            blob_client = container_client.get_blob_client(
+                AZURE_MODEL_BLOB
+            )
+
+            with open(AZURE_MODEL_LOCAL, "wb") as file:
+                file.write(blob_client.download_blob().readall())
+
+            print("Modèle téléchargé depuis Azure.")
+
+        # Télécharger le mapping si nécessaire
+        if not mapping_exists:
+            AZURE_MAPPING_LOCAL.mkdir(
+                parents=True, exist_ok=True
+            )
+
+            blobs = container_client.list_blobs(
+                name_starts_with=AZURE_MAPPING_PREFIX
+            )
+
+            for blob in blobs:
+                if not (
+                    blob.name.endswith(".parquet")
+                    or blob.name.endswith("_SUCCESS")
+                ):
+                    continue
+
+                relative_path = blob.name[len(AZURE_MAPPING_PREFIX):]
+                destination = AZURE_MAPPING_LOCAL / relative_path
+
+                destination.parent.mkdir(
+                    parents=True, exist_ok=True
+                )
+
+                blob_client = container_client.get_blob_client(
+                    blob.name
+                )
+
+                with open(destination, "wb") as file:
+                    file.write(blob_client.download_blob().readall())
+
+            print("Mapping téléchargé depuis Azure.")
+
+        blob_service.close()
 
 def load_model_and_mapping():
     # Charge le modèle Keras et le mapping label et index (une seule fois)
     global _model, _index_to_label
+    
+    download_artifacts_from_azure()
 
     if _model is None:
         from tensorflow import keras
