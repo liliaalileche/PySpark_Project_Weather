@@ -25,3 +25,35 @@ main (1) copy.ipynb
 
 # Logs
 *.log
+
+
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Python environments
+core-env/
+env/
+ENV/
+
+# Deep Learning models
+*.keras
+*.h5
+*.onnx
+
+# Generated data
+output/
+dataset/
+*.parquet
+
+# Azure local credentials and configuration
+.azure/

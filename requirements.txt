@@ -1,5 +1,8 @@
-streamlit
-tensorflow
-numpy
-pillow
-pandas
+streamlit==1.59.2
+tensorflow==2.21.0
+numpy==2.4.6
+pillow==12.2.0
+pandas==3.0.3
+pyspark==4.1.1
+azure-storage-blob==12.31.1
+azure-identity==1.27.1

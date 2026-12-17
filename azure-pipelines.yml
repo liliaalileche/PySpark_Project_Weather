@@ -1,0 +1,18 @@
+trigger:
+  - feature/terraform-infrastructure
+
+pr:
+  - main
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - checkout: self
+
+  - script: python --version
+    displayName: "Check Python version"
+
+  - script: |
+      python -m compileall -q app.py utils.py scripts test_azure_connection.py test_azure_read.py
+    displayName: "Check Python syntax"
