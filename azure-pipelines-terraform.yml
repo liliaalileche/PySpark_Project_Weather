@@ -1,0 +1,116 @@
+trigger:
+  branches:
+    include:
+      - main
+      - feature/terraform-ci
+  paths:
+    include:
+      - infrastructure/**
+      - azure-pipelines-terraform.yml
+
+pr:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - infrastructure/**
+      - azure-pipelines-terraform.yml
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  TERRAFORM_VERSION: "1.17.3"
+
+stages:
+  - stage: Terraform_CI
+    displayName: "Terraform CI"
+    jobs:
+      - job: Validate
+        displayName: "Validate Terraform"
+        steps:
+          - checkout: self
+            fetchDepth: 1
+
+          - bash: |
+              set -e
+              curl -fsSLo "$AGENT_TEMPDIRECTORY/terraform.zip" \
+                "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+              unzip -o "$AGENT_TEMPDIRECTORY/terraform.zip" -d "$AGENT_TEMPDIRECTORY/terraform"
+              sudo install "$AGENT_TEMPDIRECTORY/terraform/terraform" /usr/local/bin/terraform
+              terraform version
+            displayName: "Install Terraform"
+
+          - bash: terraform fmt -check -diff -recursive
+            workingDirectory: $(Build.SourcesDirectory)/infrastructure
+            displayName: "Terraform Format Check"
+
+          - bash: |
+              set -e
+              terraform init -backend=false -input=false
+              terraform validate
+            workingDirectory: $(Build.SourcesDirectory)/infrastructure
+            displayName: "Terraform Validate"
+
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: "3.11"
+            displayName: "Set up Python 3.11"
+
+          - bash: |
+              set -e
+              python -m pip install --quiet checkov
+              checkov -d . --framework terraform --compact --soft-fail
+            workingDirectory: $(Build.SourcesDirectory)/infrastructure
+            displayName: "Checkov Security Scan"
+
+  - stage: Terraform_Plan
+    displayName: "Terraform Plan"
+    dependsOn: Terraform_CI
+    jobs:
+      - job: Plan
+        displayName: "Plan"
+        strategy:
+          matrix:
+            DEV:
+              envName: dev
+            PROD:
+              envName: prod
+        steps:
+          - checkout: self
+            fetchDepth: 1
+
+          - bash: |
+              set -e
+              curl -fsSLo "$AGENT_TEMPDIRECTORY/terraform.zip" \
+                "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+              unzip -o "$AGENT_TEMPDIRECTORY/terraform.zip" -d "$AGENT_TEMPDIRECTORY/terraform"
+              sudo install "$AGENT_TEMPDIRECTORY/terraform/terraform" /usr/local/bin/terraform
+              terraform version
+            displayName: "Install Terraform"
+
+          - task: AzureCLI@2
+            displayName: "Terraform Plan $(envName)"
+            inputs:
+              azureSubscription: "sc-weather-azure"
+              scriptType: bash
+              scriptLocation: inlineScript
+              addSpnToEnvironment: true
+              workingDirectory: $(Build.SourcesDirectory)/infrastructure
+              inlineScript: |
+                set -e
+                export ARM_USE_OIDC=true
+                export ARM_OIDC_TOKEN="$idToken"
+                export ARM_CLIENT_ID="$servicePrincipalId"
+                export ARM_TENANT_ID="$tenantId"
+                export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+                export TF_VAR_subscription_id="$ARM_SUBSCRIPTION_ID"
+
+                terraform init -input=false
+                terraform workspace select -or-create "$(envName)"
+                terraform plan -input=false -lock-timeout=5m -var-file="$(envName).tfvars" -out="$(envName).tfplan"
+
+          - publish: $(Build.SourcesDirectory)/infrastructure/$(envName).tfplan
+            artifact: tfplan-$(envName)
+            displayName: "Publish plan $(envName)"
