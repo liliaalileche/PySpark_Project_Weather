@@ -1,0 +1,234 @@
+# CD Terraform (TP7) : plan DEV/PROD, deploiement DEV automatique, PROD apres approbation
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - infrastructure/**
+      - azure-pipelines-terraform-cd.yml
+
+pr: none
+
+parameters:
+  - name: deploy
+    displayName: "Deployer (decocher pour voir seulement les plans)"
+    type: boolean
+    default: true
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  TERRAFORM_VERSION: "1.17.3"
+
+stages:
+  - stage: Plan
+    displayName: "Validate and Plan"
+    jobs:
+      - job: Validate
+        displayName: "Validate"
+        steps:
+          - checkout: self
+            fetchDepth: 1
+
+          - bash: |
+              set -e
+              curl -fsSLo "$AGENT_TEMPDIRECTORY/terraform.zip" \
+                "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+              unzip -o "$AGENT_TEMPDIRECTORY/terraform.zip" -d "$AGENT_TEMPDIRECTORY/terraform"
+              sudo install "$AGENT_TEMPDIRECTORY/terraform/terraform" /usr/local/bin/terraform
+              terraform version
+            displayName: "Install Terraform"
+
+          - bash: |
+              set -e
+              terraform fmt -check -diff -recursive
+              terraform init -backend=false -input=false
+              terraform validate
+            workingDirectory: $(Build.SourcesDirectory)/infrastructure
+            displayName: "Format and Validate"
+
+      - job: Plan
+        displayName: "Plan"
+        dependsOn: Validate
+        strategy:
+          matrix:
+            DEV:
+              envName: dev
+            PROD:
+              envName: prod
+        steps:
+          - checkout: self
+            fetchDepth: 1
+
+          - bash: |
+              set -e
+              curl -fsSLo "$AGENT_TEMPDIRECTORY/terraform.zip" \
+                "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+              unzip -o "$AGENT_TEMPDIRECTORY/terraform.zip" -d "$AGENT_TEMPDIRECTORY/terraform"
+              sudo install "$AGENT_TEMPDIRECTORY/terraform/terraform" /usr/local/bin/terraform
+              terraform version
+            displayName: "Install Terraform"
+
+          - task: AzureCLI@2
+            displayName: "Terraform Plan $(envName)"
+            inputs:
+              azureSubscription: "sc-weather-azure"
+              scriptType: bash
+              scriptLocation: inlineScript
+              addSpnToEnvironment: true
+              workingDirectory: $(Build.SourcesDirectory)/infrastructure
+              inlineScript: |
+                set -euo pipefail
+                ENV_NAME="$(envName)"
+                export ARM_USE_OIDC=true
+                export ARM_OIDC_TOKEN="$idToken"
+                export ARM_CLIENT_ID="$servicePrincipalId"
+                export ARM_TENANT_ID="$tenantId"
+                export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+                export TF_VAR_subscription_id="$ARM_SUBSCRIPTION_ID"
+
+                terraform init -input=false
+                terraform workspace select -or-create "$ENV_NAME"
+                terraform plan -input=false -lock-timeout=5m -var-file="$ENV_NAME.tfvars" -out="$ENV_NAME.tfplan"
+
+                # Securite : aucune suppression, et DEV doit retrouver ses ressources existantes
+                terraform show -json "$ENV_NAME.tfplan" > "$AGENT_TEMPDIRECTORY/plan.json"
+                DELETED=$(jq '[.resource_changes[]? | select(.change.actions | index("delete"))] | length' "$AGENT_TEMPDIRECTORY/plan.json")
+                NEW_RG=$(jq '[.resource_changes[]? | select(.type == "azurerm_resource_group" and (.change.actions | index("create")))] | length' "$AGENT_TEMPDIRECTORY/plan.json")
+                rm -f "$AGENT_TEMPDIRECTORY/plan.json"
+                if [ "$DELETED" -gt 0 ]; then
+                  echo "##vso[task.logissue type=error]Le plan $ENV_NAME supprime $DELETED ressource(s). Arret."
+                  exit 1
+                fi
+                if [ "$ENV_NAME" = "dev" ] && [ "$NEW_RG" -gt 0 ]; then
+                  echo "##vso[task.logissue type=error]Le workspace dev ne contient pas l'etat existant. Arret."
+                  exit 1
+                fi
+
+  - stage: CD_DEV
+    displayName: "Deploy DEV"
+    dependsOn: Plan
+    condition: and(succeeded(), eq('${{ parameters.deploy }}', 'True'))
+    jobs:
+      - deployment: Deploy
+        displayName: "Terraform Apply DEV"
+        environment: weather-dev
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                  fetchDepth: 1
+
+                - bash: |
+                    set -e
+                    curl -fsSLo "$AGENT_TEMPDIRECTORY/terraform.zip" \
+                      "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+                    unzip -o "$AGENT_TEMPDIRECTORY/terraform.zip" -d "$AGENT_TEMPDIRECTORY/terraform"
+                    sudo install "$AGENT_TEMPDIRECTORY/terraform/terraform" /usr/local/bin/terraform
+                    terraform version
+                  displayName: "Install Terraform"
+
+                - task: AzureCLI@2
+                  displayName: "Terraform Apply dev"
+                  inputs:
+                    azureSubscription: "sc-weather-azure"
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    addSpnToEnvironment: true
+                    workingDirectory: $(Build.SourcesDirectory)/infrastructure
+                    inlineScript: |
+                      set -euo pipefail
+                      ENV_NAME="dev"
+                      export ARM_USE_OIDC=true
+                      export ARM_OIDC_TOKEN="$idToken"
+                      export ARM_CLIENT_ID="$servicePrincipalId"
+                      export ARM_TENANT_ID="$tenantId"
+                      export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+                      export TF_VAR_subscription_id="$ARM_SUBSCRIPTION_ID"
+
+                      terraform init -input=false
+                      terraform workspace select -or-create "$ENV_NAME"
+                      terraform plan -input=false -lock-timeout=5m -var-file="$ENV_NAME.tfvars" -out="$ENV_NAME.tfplan"
+
+                      # Securite : aucune suppression, et DEV doit retrouver ses ressources existantes
+                      terraform show -json "$ENV_NAME.tfplan" > "$AGENT_TEMPDIRECTORY/plan.json"
+                      DELETED=$(jq '[.resource_changes[]? | select(.change.actions | index("delete"))] | length' "$AGENT_TEMPDIRECTORY/plan.json")
+                      NEW_RG=$(jq '[.resource_changes[]? | select(.type == "azurerm_resource_group" and (.change.actions | index("create")))] | length' "$AGENT_TEMPDIRECTORY/plan.json")
+                      rm -f "$AGENT_TEMPDIRECTORY/plan.json"
+                      if [ "$DELETED" -gt 0 ]; then
+                        echo "##vso[task.logissue type=error]Le plan $ENV_NAME supprime $DELETED ressource(s). Arret."
+                        exit 1
+                      fi
+                      if [ "$ENV_NAME" = "dev" ] && [ "$NEW_RG" -gt 0 ]; then
+                        echo "##vso[task.logissue type=error]Le workspace dev ne contient pas l'etat existant. Arret."
+                        exit 1
+                      fi
+
+                      terraform apply -input=false -lock-timeout=5m "$ENV_NAME.tfplan"
+                      terraform output
+
+  - stage: CD_PROD
+    displayName: "Deploy PROD"
+    dependsOn: CD_DEV
+    condition: and(succeeded(), eq('${{ parameters.deploy }}', 'True'))
+    jobs:
+      - deployment: Deploy
+        displayName: "Terraform Apply PROD"
+        environment: weather-prod
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                  fetchDepth: 1
+
+                - bash: |
+                    set -e
+                    curl -fsSLo "$AGENT_TEMPDIRECTORY/terraform.zip" \
+                      "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+                    unzip -o "$AGENT_TEMPDIRECTORY/terraform.zip" -d "$AGENT_TEMPDIRECTORY/terraform"
+                    sudo install "$AGENT_TEMPDIRECTORY/terraform/terraform" /usr/local/bin/terraform
+                    terraform version
+                  displayName: "Install Terraform"
+
+                - task: AzureCLI@2
+                  displayName: "Terraform Apply prod"
+                  inputs:
+                    azureSubscription: "sc-weather-azure"
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    addSpnToEnvironment: true
+                    workingDirectory: $(Build.SourcesDirectory)/infrastructure
+                    inlineScript: |
+                      set -euo pipefail
+                      ENV_NAME="prod"
+                      export ARM_USE_OIDC=true
+                      export ARM_OIDC_TOKEN="$idToken"
+                      export ARM_CLIENT_ID="$servicePrincipalId"
+                      export ARM_TENANT_ID="$tenantId"
+                      export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+                      export TF_VAR_subscription_id="$ARM_SUBSCRIPTION_ID"
+
+                      terraform init -input=false
+                      terraform workspace select -or-create "$ENV_NAME"
+                      terraform plan -input=false -lock-timeout=5m -var-file="$ENV_NAME.tfvars" -out="$ENV_NAME.tfplan"
+
+                      # Securite : aucune suppression, et DEV doit retrouver ses ressources existantes
+                      terraform show -json "$ENV_NAME.tfplan" > "$AGENT_TEMPDIRECTORY/plan.json"
+                      DELETED=$(jq '[.resource_changes[]? | select(.change.actions | index("delete"))] | length' "$AGENT_TEMPDIRECTORY/plan.json")
+                      NEW_RG=$(jq '[.resource_changes[]? | select(.type == "azurerm_resource_group" and (.change.actions | index("create")))] | length' "$AGENT_TEMPDIRECTORY/plan.json")
+                      rm -f "$AGENT_TEMPDIRECTORY/plan.json"
+                      if [ "$DELETED" -gt 0 ]; then
+                        echo "##vso[task.logissue type=error]Le plan $ENV_NAME supprime $DELETED ressource(s). Arret."
+                        exit 1
+                      fi
+                      if [ "$ENV_NAME" = "dev" ] && [ "$NEW_RG" -gt 0 ]; then
+                        echo "##vso[task.logissue type=error]Le workspace dev ne contient pas l'etat existant. Arret."
+                        exit 1
+                      fi
+
+                      terraform apply -input=false -lock-timeout=5m "$ENV_NAME.tfplan"
+                      terraform output
