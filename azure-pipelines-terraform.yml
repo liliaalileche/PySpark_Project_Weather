@@ -50,3 +50,11 @@ stages:
               terraform validate
             workingDirectory: $(Build.SourcesDirectory)/infrastructure
             displayName: "Terraform Validate"
+
+          
+          - bash: |
+              python3 -m pip install --user checkov
+              python3 -m checkov -d . --framework terraform --soft-fail
+            workingDirectory: $(Build.SourcesDirectory)/infrastructure
+            displayName: "Checkov Security Scan"
+
