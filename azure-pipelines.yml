@@ -1,22 +1,18 @@
-
-# Pipeline CI - PySpark Weather
-
 trigger:
   - feature/terraform-infrastructure
+
+pr:
+  - main
 
 pool:
   vmImage: ubuntu-latest
 
 steps:
-  # 1. Recuperer le code source
   - checkout: self
 
-  # 2. Verifier la version Python
-  - script: |
-      python --version
+  - script: python --version
     displayName: "Check Python version"
 
-  # 3. Verifier la syntaxe des fichiers Python
   - script: |
       python -m compileall -q app.py utils.py scripts test_azure_connection.py test_azure_read.py
     displayName: "Check Python syntax"
