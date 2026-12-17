@@ -57,3 +57,6 @@ dataset/
 
 # Azure local credentials and configuration
 .azure/
+
+# Fichiers temporaires Hadoop / Spark
+*.crc
