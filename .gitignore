@@ -33,6 +33,10 @@ main (1) copy.ipynb
 *.tfstate.*
 *.tfvars
 *.tfvars.json
+
+!dev.tfvars
+!prod.tfvars
+
 crash.log
 crash.*.log
 override.tf
