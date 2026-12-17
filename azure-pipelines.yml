@@ -1,8 +1,14 @@
+
 trigger:
-  - feature/terraform-infrastructure
+  branches:
+    include:
+      - main
+      - feature/*
 
 pr:
-  - main
+  branches:
+    include:
+      - main
 
 pool:
   vmImage: ubuntu-latest
@@ -10,8 +16,23 @@ pool:
 steps:
   - checkout: self
 
-  - script: python --version
-    displayName: "Check Python version"
+  - task: UsePythonVersion@0
+    inputs:
+      versionSpec: '3.11'
+    displayName: "Set up Python 3.11"
+
+  - script: |
+      python --version
+      python -m pip install --upgrade pip
+    displayName: "Configure Python"
+
+  - script: |
+      python -m pip install -r requirements.txt
+    displayName: "Install project dependencies"
+
+  - script: |
+      python -c "import streamlit, tensorflow, pyspark, numpy, pandas; from PIL import Image; print('All main imports successful')"
+    displayName: "Check project dependencies"
 
   - script: |
       python -m compileall -q app.py utils.py scripts test_azure_connection.py test_azure_read.py
